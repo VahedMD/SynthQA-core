@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+title: "SynthQA-Core: Physics-informed surrogates for synthetic CT quality assurance in proton therapy"
+message: "If you use this software, please cite it as below."
+type: software
+authors:
+  - family-names: "Moharramzadeh"
+    given-names: "Vahed"
+repository-code: "https://github.com/VahedMD/SynthQA-core"
+license: MIT
+version: 0.3.0
+date-released: 2026-12-02

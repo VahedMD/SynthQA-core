@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "synthqa-core"
+version = "0.3.0"
+description = "Physics-informed surrogates for synthetic CT quality assurance in proton therapy"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+    {name = "Vahed Moharramzadeh"},
+]
+dependencies = [
+    "numpy>=1.24",
+    "SimpleITK>=2.3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+figures = ["matplotlib>=3.7"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

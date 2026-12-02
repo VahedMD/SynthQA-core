@@ -1,0 +1,13 @@
+patient_id,anatomical_region,metal_status,stratum,selection_method,selection_order,selected,eligibility_status,exclusion_reason,dataset_source,dataset_version
+1THB002,thorax,non_metal,thorax,frozen_manual_stratified_v1,1,True,eligible,,LMUK-RADONC-PHYS-RES/DoseRAD2026,training-split-proton
+1THB008,thorax,non_metal,thorax,frozen_manual_stratified_v1,2,True,eligible,,LMUK-RADONC-PHYS-RES/DoseRAD2026,training-split-proton
+1THB011,thorax,non_metal,thorax,frozen_manual_stratified_v1,3,True,eligible,,LMUK-RADONC-PHYS-RES/DoseRAD2026,training-split-proton
+1THB016,thorax,non_metal,thorax,frozen_manual_stratified_v1,4,True,eligible,,LMUK-RADONC-PHYS-RES/DoseRAD2026,training-split-proton
+1THB017,thorax,non_metal,thorax,frozen_manual_stratified_v1,5,True,eligible,,LMUK-RADONC-PHYS-RES/DoseRAD2026,training-split-proton
+1THB023,thorax,non_metal,thorax,frozen_manual_stratified_v1,6,True,eligible,,LMUK-RADONC-PHYS-RES/DoseRAD2026,training-split-proton
+1ABB006,abdomen,non_metal,abdomen,frozen_manual_stratified_v1,7,True,eligible,,LMUK-RADONC-PHYS-RES/DoseRAD2026,training-split-proton
+1ABB011,abdomen,non_metal,abdomen,frozen_manual_stratified_v1,8,True,eligible,,LMUK-RADONC-PHYS-RES/DoseRAD2026,training-split-proton
+1ABB020,abdomen,non_metal,abdomen,frozen_manual_stratified_v1,9,True,eligible,,LMUK-RADONC-PHYS-RES/DoseRAD2026,training-split-proton
+1ABB021,abdomen,non_metal,abdomen,frozen_manual_stratified_v1,10,True,eligible,,LMUK-RADONC-PHYS-RES/DoseRAD2026,training-split-proton
+1ABB030,abdomen,non_metal,abdomen,frozen_manual_stratified_v1,11,True,eligible,,LMUK-RADONC-PHYS-RES/DoseRAD2026,training-split-proton
+1ABB031,abdomen,non_metal,abdomen,frozen_manual_stratified_v1,12,True,eligible,,LMUK-RADONC-PHYS-RES/DoseRAD2026,training-split-proton

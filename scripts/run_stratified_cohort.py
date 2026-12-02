@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Generate case-level estimator results for the frozen 12-patient cohort.
+
+For each patient the script:
+1. Loads CT and plan from the local cache (or Hugging Face via DoseRADManager).
+2. Applies Model A or Model B.
+3. Runs the on-demand ray pathway.
+4. For every locally available dose file, computes first-order and finite
+   WEPL-mapping estimators plus SPR diagnostics.
+5. Writes one row per beamlet to the case-level CSV and optional profile NPZ.
+
+Patients with missing data are retained in the output with a status flag;
+they are not silently dropped or replaced.
+
+Example:
+  PYTHONPATH=src python scripts/run_stratified_cohort.py \\
+      --cache-dir data/cache/huggingface \\
+      --model B \\
+      --output outputs/reproducibility/stratified_case_level.csv
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+from synthqa_core.calibration.doserad_materials import load_doserad_materials
+from synthqa_core.cohorts.stratified import FROZEN_STRATIFIED
+from synthqa_core.io.image_loader import load_image
+from synthqa_core.io.plan_parser import parse_doserad_plan
+from synthqa_core.risk.estimators import compute_estimators
+from synthqa_core.risk.wepl_dose_gradient import compute_risk_profile
+from synthqa_core.surrogates.perturbation import apply_model_a, apply_model_b, apply_model_c
+from synthqa_core.surrogates.ray_spr import SPRCache
+from synthqa_core.surrogates.ray_wepl_on_demand import process_plan_rays_on_demand
+from synthqa_core.surrogates.siddon import SiddonGeometry
+
+
+def _patient_dir(cache: Path, patient_id: str) -> Path:
+    return cache / "proton" / "training" / patient_id
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache-dir", type=Path,
+                        default=Path("data/cache/huggingface"))
+    parser.add_argument("--model", choices=["A", "B", "C"], default="B")
+    parser.add_argument("--output", type=Path,
+                        default=Path("outputs/reproducibility/stratified_case_level.csv"))
+    parser.add_argument("--materials", type=Path, default=None)
+    parser.add_argument("--max-beamlets", type=int, default=None,
+                        help="Limit beamlets per patient (for testing)")
+    args = parser.parse_args()
+
+    root = Path(__file__).resolve().parents[1]
+    materials_path = (
+        args.materials
+        if args.materials is not None
+        else root / "data" / "reference" / "doserad2026_geant4_materials.json"
+    )
+    if not materials_path.is_file():
+        print(f"ERROR: materials not found: {materials_path}", file=sys.stderr)
+        return 1
+
+    materials = load_doserad_materials(materials_path)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+
+    fields = [
+        "patient_id", "anatomical_region", "metal_status", "stratum",
+        "model", "beam", "ray", "beamlet", "energy_mev",
+        "status", "status_reason",
+        "FirstOrder_mm", "FiniteMap_mm", "RemappedProfile_mm",
+        "InverseVsProfile_mm", "Linearization_Error_mm",
+        "Linearization_Relative_Error",
+        "R80_ref_mm", "R80_finite_map_mm", "DeltaWEPL_R80_mm",
+        "SPR_ref_R80", "SPR_sct_R80", "Effective_SPR_interval",
+        "Effective_to_Local_SPR_Ratio",
+        "Effective_SPR_interval_length_mm",
+        "SPR_interval_mean", "SPR_interval_min", "SPR_interval_max",
+        "SPR_interval_std", "SPR_interval_CV",
+        "Time_ms", "r80_status",
+    ]
+
+    rows: list[dict] = []
+    for rec in FROZEN_STRATIFIED:
+        pid = rec["patient_id"]
+        pdir = _patient_dir(args.cache_dir, pid)
+        ct_path = pdir / "image" / "ct.mha"
+        plan_path = pdir / f"{pid}.json"
+        dose_dir = pdir / "dose"
+
+        base = {
+            "patient_id": pid,
+            "anatomical_region": rec["anatomical_region"],
+            "metal_status": rec["metal_status"],
+            "stratum": rec["stratum"],
+            "model": args.model,
+        }
+
+        if not ct_path.is_file() or not plan_path.is_file():
+            rows.append({**base, "status": "incomplete",
+                         "status_reason": "missing_ct_or_plan",
+                         **{f: "" for f in fields if f not in base and f not in ("status", "status_reason")}})
+            print(f"{pid}: missing CT or plan — retained as incomplete")
+            continue
+
+        t0 = time.perf_counter()
+        ct_image = load_image(ct_path)
+        ct_hu = ct_image["array"]
+        if args.model == "A":
+            sct_hu = apply_model_a(ct_hu)
+        elif args.model == "B":
+            sct_hu = apply_model_b(ct_hu)
+        else:
+            sct_hu = apply_model_c(ct_hu, seed=42)
+        plan = parse_doserad_plan(plan_path)
+        geometry = SiddonGeometry.from_metadata(ct_image)
+        cache = SPRCache()
+        results = process_plan_rays_on_demand(
+            plan, ct_hu, sct_hu, geometry, materials,
+            cache=cache, include_cumulative=True, include_spr_samples=True,
+        )
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+
+        if not dose_dir.is_dir():
+            rows.append({**base, "status": "incomplete",
+                         "status_reason": "missing_dose_dir",
+                         "Time_ms": f"{elapsed_ms:.1f}",
+                         **{f: "" for f in fields if f not in base
+                            and f not in ("status", "status_reason", "Time_ms")}})
+            print(f"{pid}: no dose directory — retained as incomplete")
+            continue
+
+        result_index = {(r.beam_idx, r.ray_idx, r.beamlet_idx): r for r in results}
+        dose_files = sorted(dose_dir.glob("Dose_B*_R*_L*.mha"))
+        if args.max_beamlets:
+            dose_files = dose_files[: args.max_beamlets]
+
+        n_ok = 0
+        for df in dose_files:
+            # Parse indices from filename.
+            parts = df.stem.split("_")
+            try:
+                b, r, l = int(parts[1][1:]), int(parts[2][1:]), int(parts[3][1:])
+            except (IndexError, ValueError):
+                continue
+            wr = result_index.get((b, r, l))
+            if wr is None:
+                continue
+            dose_image = load_image(df)
+            dose_geom = SiddonGeometry.from_metadata(dose_image)
+            profile = compute_risk_profile(wr, dose_image["array"], dose_geom)
+            # SPR samples if present on the result.
+            spr_ref = getattr(wr, "ct_spr", None)
+            spr_sct = getattr(wr, "sct_spr", None)
+            est = compute_estimators(profile, spr_ref, spr_sct)
+            rows.append({
+                **base,
+                "beam": b, "ray": r, "beamlet": l,
+                "energy_mev": f"{wr.energy_mev:.2f}",
+                "status": "ok",
+                "status_reason": "",
+                "FirstOrder_mm": f"{est.first_order_mm:.4f}" if np.isfinite(est.first_order_mm) else "",
+                "FiniteMap_mm": f"{est.finite_map_mm:.4f}" if np.isfinite(est.finite_map_mm) else "",
+                "RemappedProfile_mm": f"{est.remapped_profile_mm:.4f}" if np.isfinite(est.remapped_profile_mm) else "",
+                "InverseVsProfile_mm": f"{est.inverse_vs_profile_mm:.4f}" if np.isfinite(est.inverse_vs_profile_mm) else "",
+                "Linearization_Error_mm": f"{est.linearization_error_mm:.4f}" if np.isfinite(est.linearization_error_mm) else "",
+                "Linearization_Relative_Error": f"{est.linearization_relative_error:.4f}" if np.isfinite(est.linearization_relative_error) else "",
+                "R80_ref_mm": f"{est.r80_ref_mm:.3f}" if np.isfinite(est.r80_ref_mm) else "",
+                "R80_finite_map_mm": f"{est.r80_finite_map_mm:.3f}" if np.isfinite(est.r80_finite_map_mm) else "",
+                "DeltaWEPL_R80_mm": f"{est.delta_wepl_r80_mm:.4f}" if np.isfinite(est.delta_wepl_r80_mm) else "",
+                "SPR_ref_R80": f"{est.spr_ref_r80:.4f}" if np.isfinite(est.spr_ref_r80) else "",
+                "SPR_sct_R80": f"{est.spr_sct_r80:.4f}" if np.isfinite(est.spr_sct_r80) else "",
+                "Effective_SPR_interval": f"{est.effective_spr_interval:.4f}" if np.isfinite(est.effective_spr_interval) else "",
+                "Effective_to_Local_SPR_Ratio": f"{est.effective_to_local_spr_ratio:.4f}" if np.isfinite(est.effective_to_local_spr_ratio) else "",
+                "Effective_SPR_interval_length_mm": f"{est.interval_length_mm:.3f}" if np.isfinite(est.interval_length_mm) else "",
+                "SPR_interval_mean": f"{est.spr_interval_mean:.4f}" if np.isfinite(est.spr_interval_mean) else "",
+                "SPR_interval_min": f"{est.spr_interval_min:.4f}" if np.isfinite(est.spr_interval_min) else "",
+                "SPR_interval_max": f"{est.spr_interval_max:.4f}" if np.isfinite(est.spr_interval_max) else "",
+                "SPR_interval_std": f"{est.spr_interval_std:.4f}" if np.isfinite(est.spr_interval_std) else "",
+                "SPR_interval_CV": f"{est.spr_interval_cv:.4f}" if np.isfinite(est.spr_interval_cv) else "",
+                "Time_ms": f"{elapsed_ms:.1f}",
+                "r80_status": est.r80_status,
+            })
+            n_ok += 1
+        print(f"{pid}: {n_ok} beamlets processed ({elapsed_ms:.0f} ms)")
+
+    with args.output.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+
+    n_patients = len({r["patient_id"] for r in rows})
+    n_ok_rows = sum(1 for r in rows if r.get("status") == "ok")
+    print()
+    print(f"Wrote {len(rows)} rows ({n_ok_rows} ok) for {n_patients} patients")
+    print(f"  {args.output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

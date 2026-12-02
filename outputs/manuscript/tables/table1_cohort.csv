@@ -1,0 +1,13 @@
+patient_id,anatomical_region,metal_status,stratum
+1ABB006,abdomen,non_metal,abdomen
+1ABB011,abdomen,non_metal,abdomen
+1ABB020,abdomen,non_metal,abdomen
+1ABB021,abdomen,non_metal,abdomen
+1ABB030,abdomen,non_metal,abdomen
+1ABB031,abdomen,non_metal,abdomen
+1THB002,thorax,non_metal,thorax
+1THB008,thorax,non_metal,thorax
+1THB011,thorax,non_metal,thorax
+1THB016,thorax,non_metal,thorax
+1THB017,thorax,non_metal,thorax
+1THB023,thorax,non_metal,thorax
