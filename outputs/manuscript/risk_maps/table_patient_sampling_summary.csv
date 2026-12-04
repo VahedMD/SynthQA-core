@@ -1,0 +1,3 @@
+sampling,n_beamlets,n_map_voxels,runtime_s,approx_storage_gb_for_30pat
+120-beamlet,120,23074,108.6,30
+1080-beamlet,1080,191810,678.2,300

@@ -189,7 +189,7 @@ def main() -> int:
         cache = SPRCache()
         ray_results = process_plan_rays_on_demand(
             plan, ct_hu, sct_hu, geometry, materials,
-            cache=cache, include_cumulative=True, include_spr_samples=False,
+            cache=cache, include_cumulative=True, include_spr_samples=True,
         )
         result_index = {
             (r.beam_idx, r.ray_idx, r.beamlet_idx): r for r in ray_results
@@ -237,7 +237,7 @@ def main() -> int:
             r80, r80_status = extract_r80_with_status(
                 profile.path_mm, profile.dose
             )
-            dr_pred = predicted_range_shift_mm(profile)
+            dr_pred = predicted_range_shift_mm(profile, spr_ref=result.ct_spr)
             dr_finite = actual_range_shift_mm(profile)
             row = {
                 "patient_id": patient_id,
@@ -330,6 +330,10 @@ def main() -> int:
         ),
         "dose_smoothing_sigma_mm": args.smooth_sigma_mm,
         "unmapped_voxels": "not stored in sparse maps; dense expansion fills them with NaN",
+        "range_shift_definitions": {
+            "delta_r_pred_mm": "first-order: -ΔWEPL(R80_ref) / SPR_ref(R80_ref); NaN if R80 or valid positive SPR unavailable",
+            "delta_r_finite_map_mm": "analytical remapping: R80(D_ref(z + ΔWEPL(z))) - R80(D_ref); not an independent Monte Carlo recalculation",
+        },
     }
     (args.output_dir / f"risk_map_metadata_{args.model}.json").write_text(
         json.dumps(metadata, indent=2), encoding="utf-8"

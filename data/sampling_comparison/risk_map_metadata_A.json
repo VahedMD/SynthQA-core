@@ -1,0 +1,16 @@
+{
+  "model": "A",
+  "cohort_manifest": "outputs\\reproducibility\\expansion_cohort_manifest_v2.csv",
+  "selected_patient_count": 1,
+  "metric": "abs(cumulative_delta_wepl_mm) * abs(dose_gradient_per_mm)",
+  "spatial_mapping": "each Siddon segment contribution assigned to its CT voxel index",
+  "aggregation": {
+    "risk_max": "maximum finite sampled-beamlet segment risk in the voxel",
+    "risk_mean": "arithmetic mean of finite sampled-beamlet segment risks in the voxel",
+    "n_contributors": "number of finite Siddon segment contributions in the voxel"
+  },
+  "fluence_or_mu_weighting": false,
+  "interpretation": "sampled-beamlet risk localization map; not a full treatment-plan dose/risk map and not a calibrated absolute dose-error prediction",
+  "dose_smoothing_sigma_mm": null,
+  "unmapped_voxels": "not stored in sparse maps; dense expansion fills them with NaN"
+}

@@ -421,21 +421,33 @@ def extract_r80(
 
 def predicted_range_shift_mm(
     profile: RiskProfile,
+    spr_ref: NDArray[np.float64] | None = None,
     *,
     peak_fraction: float = 0.8,
 ) -> float:
-    """Predicted range shift ΔR_pred = −ΔWEPL(z_peak) (Eq. 6).
+    """Predicted first-order range shift.
+
+    ΔR_first ≈ −ΔWEPL(R80_ref) / SPR_ref(R80_ref)
 
     A positive ΔWEPL (sCT overestimates SPR) produces a proximal (negative)
-    depth shift. Returns NaN if R80 cannot be extracted from the reference
-    dose profile.
+    depth shift when SPR is positive. Returns NaN if R80 is unavailable,
+    SPR is unavailable, non-finite, non-positive, or zero. Never substitutes
+    an assumed SPR value (e.g. 1.0).
     """
     r80 = extract_r80(profile.path_mm, profile.dose, peak_fraction=peak_fraction)
     if not np.isfinite(r80):
         return float("nan")
     # Interpolate cumulative ΔWEPL at the R80 depth.
-    delta = np.interp(r80, profile.path_mm, profile.cumulative_delta_wepl_mm)
-    return float(-delta)
+    delta = float(np.interp(r80, profile.path_mm, profile.cumulative_delta_wepl_mm))
+    if spr_ref is None:
+        return float("nan")
+    spr_arr = np.asarray(spr_ref, dtype=np.float64)
+    if spr_arr.shape != profile.path_mm.shape:
+        raise ValueError("spr_ref must have the same shape as profile.path_mm.")
+    spr_local = float(np.interp(r80, profile.path_mm, spr_arr))
+    if not (np.isfinite(delta) and np.isfinite(spr_local) and spr_local > 1e-6):
+        return float("nan")
+    return float(-delta / spr_local)
 
 
 def classify_risk_tier(

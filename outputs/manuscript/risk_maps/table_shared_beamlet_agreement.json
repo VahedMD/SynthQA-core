@@ -1,0 +1,11 @@
+{
+  "n_matched_records": 120,
+  "n_unmatched": 0,
+  "risk_max_mean_abs_diff": 0.0,
+  "risk_max_rmse": 0.0,
+  "risk_max_pearson": 1.0,
+  "delta_wepl_mean_abs_diff": 0.0,
+  "finite_map_n_finite": 84,
+  "finite_map_mean_abs_diff": 0.0,
+  "r80_status_match_fraction": 1.0
+}

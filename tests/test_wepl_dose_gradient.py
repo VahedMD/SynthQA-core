@@ -173,7 +173,99 @@ def test_actual_range_shift_sign():
         risk=np.zeros_like(path),
     )
     dr_act = actual_range_shift_mm(profile)
-    dr_pred = predicted_range_shift_mm(profile)
+    spr = np.ones_like(path)
+    dr_pred = predicted_range_shift_mm(profile, spr_ref=spr)
     # Both should be negative (proximal) for positive ΔWEPL.
     assert dr_act < 0
     assert dr_pred < 0
+
+
+def test_predicted_range_shift_spr_denominator():
+    """SPR denominator is applied: ΔR = -ΔWEPL / SPR."""
+    from synthqa_core.risk.wepl_dose_gradient import RiskProfile, predicted_range_shift_mm
+    path = np.linspace(0, 20, 21)
+    # Dose profile with R80 around 5 mm.
+    dose = np.array([0.1, 0.4, 0.7, 0.95, 1.0, 0.85, 0.5, 0.2, 0.05] + [0.0] * 12)
+    dose = np.interp(path, np.linspace(0, 20, len(dose)), dose)
+    delta = np.full_like(path, 2.0)  # +2.0 mm
+    profile = RiskProfile(
+        beam_idx=0, ray_idx=0, beamlet_idx=0, energy_mev=100.0,
+        path_mm=path, cumulative_delta_wepl_mm=delta,
+        dose=dose, dose_gradient=np.zeros_like(path), risk=np.zeros_like(path),
+    )
+    spr = np.full_like(path, 1.25)
+    result = predicted_range_shift_mm(profile, spr_ref=spr)
+    assert np.isclose(result, -2.0 / 1.25, atol=1e-6)
+
+    # Different SPR must change the result.
+    spr2 = np.full_like(path, 1.5)
+    result2 = predicted_range_shift_mm(profile, spr_ref=spr2)
+    assert np.isclose(result2, -2.0 / 1.5, atol=1e-6)
+    assert not np.isclose(result, result2)
+
+
+def test_predicted_range_shift_unavailable_spr():
+    """Unavailable SPR yields NaN, never a fallback to -ΔWEPL."""
+    from synthqa_core.risk.wepl_dose_gradient import RiskProfile, predicted_range_shift_mm
+    path = np.linspace(0, 10, 11)
+    dose = np.array([0, 0.2, 0.5, 0.8, 1.0, 0.9, 0.6, 0.3, 0.1, 0.0, 0.0])
+    delta = np.full_like(path, 2.0)
+    profile = RiskProfile(
+        beam_idx=0, ray_idx=0, beamlet_idx=0, energy_mev=100.0,
+        path_mm=path, cumulative_delta_wepl_mm=delta,
+        dose=dose, dose_gradient=np.zeros_like(path), risk=np.zeros_like(path),
+    )
+    # None
+    assert np.isnan(predicted_range_shift_mm(profile, spr_ref=None))
+    # NaN SPR
+    spr_nan = np.full_like(path, np.nan)
+    assert np.isnan(predicted_range_shift_mm(profile, spr_ref=spr_nan))
+    # Zero SPR
+    spr_zero = np.zeros_like(path)
+    assert np.isnan(predicted_range_shift_mm(profile, spr_ref=spr_zero))
+    # Negative SPR
+    spr_neg = np.full_like(path, -1.0)
+    assert np.isnan(predicted_range_shift_mm(profile, spr_ref=spr_neg))
+    # Confirm it is not falling back to -delta (= -2.0)
+    for spr in (None, spr_nan, spr_zero, spr_neg):
+        val = predicted_range_shift_mm(profile, spr_ref=spr)
+        assert np.isnan(val) or not np.isclose(val, -2.0)
+
+
+def test_predicted_range_shift_unavailable_r80():
+    """No valid R80 → no first-order estimate."""
+    from synthqa_core.risk.wepl_dose_gradient import RiskProfile, predicted_range_shift_mm
+    path = np.linspace(0, 10, 11)
+    # Dose never reaches 80% of max in a way that R80 can be extracted,
+    # or simply flat/zero so extract_r80 returns nan.
+    dose = np.zeros_like(path)
+    delta = np.ones_like(path)
+    spr = np.ones_like(path)
+    profile = RiskProfile(
+        beam_idx=0, ray_idx=0, beamlet_idx=0, energy_mev=100.0,
+        path_mm=path, cumulative_delta_wepl_mm=delta,
+        dose=dose, dose_gradient=np.zeros_like(path), risk=np.zeros_like(path),
+    )
+    assert np.isnan(predicted_range_shift_mm(profile, spr_ref=spr))
+
+
+def test_predicted_range_shift_sign_convention():
+    """Positive ΔWEPL → negative shift; negative ΔWEPL → positive shift (with positive SPR)."""
+    from synthqa_core.risk.wepl_dose_gradient import RiskProfile, predicted_range_shift_mm
+    path = np.linspace(0, 10, 11)
+    dose = np.array([0, 0.2, 0.5, 0.8, 1.0, 0.9, 0.6, 0.3, 0.1, 0.0, 0.0])
+    spr = np.full_like(path, 1.2)
+    # Positive ΔWEPL
+    profile_pos = RiskProfile(
+        beam_idx=0, ray_idx=0, beamlet_idx=0, energy_mev=100.0,
+        path_mm=path, cumulative_delta_wepl_mm=np.full_like(path, 1.5),
+        dose=dose, dose_gradient=np.zeros_like(path), risk=np.zeros_like(path),
+    )
+    assert predicted_range_shift_mm(profile_pos, spr_ref=spr) < 0
+    # Negative ΔWEPL
+    profile_neg = RiskProfile(
+        beam_idx=0, ray_idx=0, beamlet_idx=0, energy_mev=100.0,
+        path_mm=path, cumulative_delta_wepl_mm=np.full_like(path, -1.5),
+        dose=dose, dose_gradient=np.zeros_like(path), risk=np.zeros_like(path),
+    )
+    assert predicted_range_shift_mm(profile_neg, spr_ref=spr) > 0
