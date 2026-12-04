@@ -15,3 +15,7 @@ __all__ = [
     "compute_risk_profile",
     "sample_volume_at_points",
 ]
+
+from synthqa_core.risk.spatial_map import SparseRiskMap, aggregate_segment_risks
+
+__all__ += ["SparseRiskMap", "aggregate_segment_risks"]

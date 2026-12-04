@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from synthqa_core.risk.validity import classify_spr_validity, low_spr_path_flag
 from synthqa_core.risk.wepl_dose_gradient import (
     RiskProfile,
     extract_r80,
@@ -36,6 +37,9 @@ class EstimatorResult:
     delta_wepl_r80_mm: float
     spr_ref_r80: float
     spr_sct_r80: float
+    spr_ref_min_path: float
+    low_spr_path_flag: bool | None
+    spr_validity_regime: str
     effective_spr_interval: float
     linearization_error_mm: float
     linearization_relative_error: float
@@ -89,22 +93,31 @@ def compute_estimators(
     delta_at_r80 = _interp(r80_ref, path, delta) if np.isfinite(r80_ref) else float("nan")
 
     # Local SPR at R80.
-    if spr_ref is not None and np.isfinite(r80_ref):
-        spr_local = _interp(r80_ref, path, np.asarray(spr_ref, dtype=np.float64))
+    spr_ref_arr = None if spr_ref is None else np.asarray(spr_ref, dtype=np.float64)
+    spr_sct_arr = None if spr_sct is None else np.asarray(spr_sct, dtype=np.float64)
+    if spr_ref_arr is not None and spr_ref_arr.shape != path.shape:
+        raise ValueError("spr_ref must have the same shape as profile.path_mm.")
+    if spr_sct_arr is not None and spr_sct_arr.shape != path.shape:
+        raise ValueError("spr_sct must have the same shape as profile.path_mm.")
+    if spr_ref_arr is not None and np.isfinite(r80_ref):
+        spr_local = _interp(r80_ref, path, spr_ref_arr)
     else:
         spr_local = float("nan")
-    if spr_sct is not None and np.isfinite(r80_ref):
-        spr_sct_local = _interp(r80_ref, path, np.asarray(spr_sct, dtype=np.float64))
+    if spr_sct_arr is not None and np.isfinite(r80_ref):
+        spr_sct_local = _interp(r80_ref, path, spr_sct_arr)
     else:
         spr_sct_local = float("nan")
 
-    # First-order: −ΔWEPL(R80) / SPR_ref(R80)
-    if np.isfinite(delta_at_r80) and np.isfinite(spr_local) and abs(spr_local) > 1e-6:
+    finite_spr = (spr_ref_arr[np.isfinite(spr_ref_arr)]
+                  if spr_ref_arr is not None else np.empty(0, dtype=np.float64))
+    spr_min_path = float(np.min(finite_spr)) if finite_spr.size else float("nan")
+    path_low_flag = low_spr_path_flag(spr_ref_arr)
+    validity_regime = classify_spr_validity(spr_local)
+
+    # First-order: −ΔWEPL(R80) / SPR_ref(R80). Missing/invalid SPR is
+    # explicitly unclassifiable; never substitute SPR=1.0.
+    if np.isfinite(delta_at_r80) and np.isfinite(spr_local) and spr_local > 1e-6:
         first_order = -delta_at_r80 / spr_local
-    elif np.isfinite(delta_at_r80):
-        # Fallback when SPR is unavailable: treat SPR ≈ 1.
-        first_order = -delta_at_r80
-        spr_local = 1.0
     else:
         first_order = float("nan")
 
@@ -161,6 +174,9 @@ def compute_estimators(
         delta_wepl_r80_mm=delta_at_r80,
         spr_ref_r80=spr_local,
         spr_sct_r80=spr_sct_local,
+        spr_ref_min_path=spr_min_path,
+        low_spr_path_flag=path_low_flag,
+        spr_validity_regime=validity_regime,
         effective_spr_interval=effective,
         linearization_error_mm=lin_err,
         linearization_relative_error=lin_rel,

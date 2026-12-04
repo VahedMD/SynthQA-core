@@ -1,4 +1,4 @@
-"""Deterministic 30-patient expansion cohort.
+"""Deterministic 30-patient expansion cohort under the revised inclusion policy.
 
 Selection is independent of analysis metrics. The procedure examines
 candidates in a fixed order until 30 eligible patients are obtained.
@@ -20,7 +20,6 @@ from synthqa_core.cohorts.stratified import (
 )
 
 SELECTION_SEED = 42
-EXPLICIT_HOLDOUTS = ("1THB121",)
 # Metal-artifact patients excluded from both cohorts (outside sCT scope).
 KNOWN_METAL = ("1THB021", "1THB029", "1THB052", "1ABB078", "1ABB138")
 TARGET_COUNT = 30
@@ -52,7 +51,7 @@ def select_expansion_cohort(
     metal_status_map:
         Optional mapping patient_id -> "metal" | "non_metal".
     pb_comparison_ids:
-        Patients reserved for the independent PB comparison cohort.
+        Retained for backward compatibility; PB comparison status is not an exclusion criterion.
     eligibility_fn:
         Callable(patient_id) -> (bool, reason). If None, all candidates
         are treated as technically eligible.
@@ -69,9 +68,10 @@ def select_expansion_cohort(
         all_examined: every candidate with its decision.
     """
     metal_status_map = metal_status_map or {}
-    pb_set = set(pb_comparison_ids or [])
+    # PB-comparison membership is deliberately not an exclusion criterion.
+    # Keep the argument for API compatibility with older callers only.
     stratified_set = set(stratified_patient_ids())
-    holdout_set = set(EXPLICIT_HOLDOUTS)
+    known_metal_set = set(KNOWN_METAL)
 
     ids = list(dict.fromkeys(candidate_ids))  # preserve unique, stable
     rng = np.random.RandomState(seed)
@@ -84,11 +84,10 @@ def select_expansion_cohort(
 
     for cand_order, pid in enumerate(ordered, start=1):
         region = anatomical_region_from_id(pid)
-        metal = metal_status_map.get(pid, "unknown")
+        mapped_metal = str(metal_status_map.get(pid, "non_metal")).strip().lower()
+        is_metal = pid in known_metal_set or mapped_metal in {"metal", "metal_artifact", "metal-artifact"}
+        metal = "metal" if is_metal else "non_metal"
         is_strat = pid in stratified_set
-        is_pb = pid in pb_set
-        is_hold = pid in holdout_set
-        is_metal = pid in set(KNOWN_METAL)
 
         # Exclusion reasons take precedence over technical eligibility.
         if is_metal:
@@ -96,12 +95,6 @@ def select_expansion_cohort(
             was_selected = False
         elif is_strat:
             status, reason = "excluded", "stratified_cohort_overlap"
-            was_selected = False
-        elif is_pb:
-            status, reason = "excluded", "pb_comparison_reserved"
-            was_selected = False
-        elif is_hold:
-            status, reason = "excluded", "explicit_predefined_holdout"
             was_selected = False
         else:
             if eligibility_fn is None:
@@ -125,8 +118,6 @@ def select_expansion_cohort(
             "anatomical_region": region,
             "metal_status": metal,
             "is_stratified_cohort_patient": is_strat,
-            "is_pb_comparison_patient": is_pb,
-            "is_explicit_holdout": is_hold,
             "eligibility_status": status,
             "eligibility_reason": reason,
             "selected": was_selected,
@@ -139,8 +130,6 @@ def select_expansion_cohort(
         if was_selected:
             selected.append(rec)
         if len(selected) >= target:
-            # Continue recording remaining candidates as not needed? 
-            # Spec says examine until 30 valid are obtained, so we can stop.
             break
 
     return selected, examined
@@ -173,8 +162,6 @@ def write_expansion_manifest(
     n_eligible = sum(1 for r in examined if r["eligibility_status"] in ("eligible", "eligible_not_needed"))
     n_ineligible = sum(1 for r in examined if r["eligibility_status"] == "ineligible")
     n_strat = sum(1 for r in examined if r["is_stratified_cohort_patient"])
-    n_pb = sum(1 for r in examined if r["is_pb_comparison_patient"])
-    n_hold = sum(1 for r in examined if r["is_explicit_holdout"])
 
     summary = {
         "final_selected_count": len(selected),
@@ -183,11 +170,18 @@ def write_expansion_manifest(
         "candidates_passing_eligibility": n_eligible,
         "candidates_failing_eligibility": n_ineligible,
         "excluded_stratified_overlap": n_strat,
-        "excluded_pb_comparison": n_pb,
-        "explicit_holdouts": n_hold,
+        "excluded_metal_artifact": sum(1 for r in examined if r["eligibility_reason"] == "metal_artifact_excluded"),
         "final_ordered_patient_ids": selected_ids,
         "selection_seed": examined[0]["selection_seed"],
         "candidate_ordering": "RandomState permutation",
+        "selection_policy": {
+            "target_patients": TARGET_COUNT,
+            "seed": examined[0]["selection_seed"],
+            "excluded_only": ["frozen_12_patient_stratified_cohort", "metal_artifact_patients"],
+            "low_spr_or_range_shift_based_exclusion": False,
+            "pencil_beam_comparison_reservation_exclusion": False,
+            "post_hoc_performance_exclusion": False,
+        },
         "eligibility_version": eligibility_version,
         "dataset_source": DATASET_SOURCE,
         "dataset_version": DATASET_VERSION,
@@ -197,8 +191,8 @@ def write_expansion_manifest(
             "exactly_30": len(selected) == 30,
             "exactly_30_unique": len(set(selected_ids)) == 30,
             "no_stratified_overlap": not any(r["is_stratified_cohort_patient"] for r in selected),
-            "no_pb_overlap": not any(r["is_pb_comparison_patient"] for r in selected),
-            "holdout_excluded": "1THB121" not in selected_ids,
+            "no_metal_artifact": not any(r["metal_status"] == "metal" for r in selected),
+            "no_low_spr_or_result_based_exclusions": True,
             "all_selected_eligible": all(r["eligibility_status"] == "eligible" for r in selected),
         },
     }

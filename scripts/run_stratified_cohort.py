@@ -3,7 +3,7 @@
 
 For each patient the script:
 1. Loads CT and plan from the local cache (or Hugging Face via DoseRADManager).
-2. Applies Model A or Model B.
+2. Applies Model A, Model B, or Model C.
 3. Runs the on-demand ray pathway.
 4. For every locally available dose file, computes first-order and finite
    WEPL-mapping estimators plus SPR diagnostics.
@@ -34,6 +34,7 @@ from synthqa_core.io.image_loader import load_image
 from synthqa_core.io.plan_parser import parse_doserad_plan
 from synthqa_core.risk.estimators import compute_estimators
 from synthqa_core.risk.wepl_dose_gradient import compute_risk_profile
+from synthqa_core.risk.validity import modified_voxel_intersection_to_depth
 from synthqa_core.surrogates.perturbation import apply_model_a, apply_model_b, apply_model_c
 from synthqa_core.surrogates.ray_spr import SPRCache
 from synthqa_core.surrogates.ray_wepl_on_demand import process_plan_rays_on_demand
@@ -77,7 +78,11 @@ def main() -> int:
         "InverseVsProfile_mm", "Linearization_Error_mm",
         "Linearization_Relative_Error",
         "R80_ref_mm", "R80_finite_map_mm", "DeltaWEPL_R80_mm",
-        "SPR_ref_R80", "SPR_sct_R80", "Effective_SPR_interval",
+        "SPR_ref_R80", "SPR_sct_R80", "SPR_ref_min_path",
+        "Low_SPR_path_flag", "SPR_validity_regime",
+        "ModelB_modified_voxel_intersection_to_R80",
+        "ModelB_modified_segment_count_to_R80", "ModelB_exposure_class",
+        "Effective_SPR_interval",
         "Effective_to_Local_SPR_Ratio",
         "Effective_SPR_interval_length_mm",
         "SPR_interval_mean", "SPR_interval_min", "SPR_interval_max",
@@ -117,6 +122,8 @@ def main() -> int:
             sct_hu = apply_model_b(ct_hu)
         else:
             sct_hu = apply_model_c(ct_hu, seed=42)
+        # Model B modifies exactly the reference-CT voxels with HU > 300.
+        model_b_modified_mask = (np.asarray(ct_hu) > 300) if args.model == "B" else None
         plan = parse_doserad_plan(plan_path)
         geometry = SiddonGeometry.from_metadata(ct_image)
         cache = SPRCache()
@@ -158,6 +165,21 @@ def main() -> int:
             spr_ref = getattr(wr, "ct_spr", None)
             spr_sct = getattr(wr, "sct_spr", None)
             est = compute_estimators(profile, spr_ref, spr_sct)
+            if args.model == "B":
+                if np.isfinite(est.r80_ref_mm):
+                    bone_hit, bone_segment_count = modified_voxel_intersection_to_depth(
+                        wr.segments.indices_zyx, wr.segments.lengths_mm,
+                        model_b_modified_mask, est.r80_ref_mm,
+                    )
+                    model_b_exposure = (
+                        "bone_affected" if bone_hit else "negative_control"
+                    )
+                else:
+                    bone_hit, bone_segment_count = None, 0
+                    model_b_exposure = "unclassifiable"
+            else:
+                bone_hit, bone_segment_count = None, ""
+                model_b_exposure = "not_applicable"
             rows.append({
                 **base,
                 "beam": b, "ray": r, "beamlet": l,
@@ -175,6 +197,12 @@ def main() -> int:
                 "DeltaWEPL_R80_mm": f"{est.delta_wepl_r80_mm:.4f}" if np.isfinite(est.delta_wepl_r80_mm) else "",
                 "SPR_ref_R80": f"{est.spr_ref_r80:.4f}" if np.isfinite(est.spr_ref_r80) else "",
                 "SPR_sct_R80": f"{est.spr_sct_r80:.4f}" if np.isfinite(est.spr_sct_r80) else "",
+                "SPR_ref_min_path": f"{est.spr_ref_min_path:.4f}" if np.isfinite(est.spr_ref_min_path) else "",
+                "Low_SPR_path_flag": "" if est.low_spr_path_flag is None else str(est.low_spr_path_flag).lower(),
+                "SPR_validity_regime": est.spr_validity_regime,
+                "ModelB_modified_voxel_intersection_to_R80": "" if bone_hit is None else str(bone_hit).lower(),
+                "ModelB_modified_segment_count_to_R80": bone_segment_count,
+                "ModelB_exposure_class": model_b_exposure,
                 "Effective_SPR_interval": f"{est.effective_spr_interval:.4f}" if np.isfinite(est.effective_spr_interval) else "",
                 "Effective_to_Local_SPR_Ratio": f"{est.effective_to_local_spr_ratio:.4f}" if np.isfinite(est.effective_to_local_spr_ratio) else "",
                 "Effective_SPR_interval_length_mm": f"{est.interval_length_mm:.3f}" if np.isfinite(est.interval_length_mm) else "",

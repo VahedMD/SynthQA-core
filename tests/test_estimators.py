@@ -29,3 +29,23 @@ def test_zero_delta_gives_zero():
     est = compute_estimators(_profile(0.0), spr_ref=np.ones(21))
     assert abs(est.first_order_mm) < 1e-9
     assert abs(est.finite_map_mm) < 1e-6
+
+
+def test_missing_spr_does_not_fall_back_to_one():
+    est = compute_estimators(_profile(1.0), spr_ref=None)
+    assert np.isnan(est.first_order_mm)
+    assert est.spr_validity_regime == "unclassifiable"
+    assert est.low_spr_path_flag is None
+
+
+def test_spr_validity_boundaries_and_path_diagnostic():
+    from synthqa_core.risk.validity import classify_spr_validity, low_spr_path_flag
+    assert classify_spr_validity(0.4999) == "low_spr_outside_validity"
+    assert classify_spr_validity(0.5) == "intermediate"
+    assert classify_spr_validity(0.9) == "intermediate"
+    assert classify_spr_validity(0.9001) == "soft_tissue"
+    assert classify_spr_validity(1.0999) == "soft_tissue"
+    assert classify_spr_validity(1.1) == "bone"
+    assert classify_spr_validity(float("nan")) == "unclassifiable"
+    assert low_spr_path_flag(np.array([1.0, 0.4, 1.0])) is True
+    assert low_spr_path_flag(np.array([1.0, 0.6, 1.0])) is False

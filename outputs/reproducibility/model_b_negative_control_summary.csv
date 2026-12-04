@@ -1,0 +1,9 @@
+anatomical_region,SPR_validity_regime,ModelB_exposure_class,n_records,n_with_estimable_error,n_patients,bias_mm,mae_mm,rmse_mm,median_absolute_error_mm,p95_absolute_error_mm
+abdomen,bone,negative_control,11,11,6,-0.00020000000000000006,0.00020000000000000006,0.0006633249580710801,0.0,0.0011000000000000003
+abdomen,intermediate,negative_control,14,14,6,0.0,0.0,0.0,0.0,0.0
+abdomen,low_spr_outside_validity,negative_control,18,18,3,0.0,0.0,0.0,0.0,0.0
+abdomen,soft_tissue,negative_control,234,234,6,0.0,0.0,0.0,0.0,0.0
+thorax,bone,negative_control,6,6,4,-3.333333333333333e-05,3.333333333333333e-05,8.16496580927726e-05,0.0,0.00015
+thorax,intermediate,negative_control,15,15,5,0.0,0.0,0.0,0.0,0.0
+thorax,low_spr_outside_validity,negative_control,11,11,4,0.0,0.0,0.0,0.0,0.0
+thorax,soft_tissue,negative_control,122,122,6,0.0,0.0,0.0,0.0,0.0

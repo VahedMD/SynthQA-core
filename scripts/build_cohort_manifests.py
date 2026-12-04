@@ -4,7 +4,7 @@
 Ordinary execution writes the frozen stratified list and, if a patient
 inventory is supplied, the expansion cohort. It does not reshuffle the
 stratified cohort and does not overwrite an existing expansion manifest
-unless --refresh is given.
+unless --refresh-expansion is given.
 
 Example:
   PYTHONPATH=src python scripts/build_cohort_manifests.py \\
@@ -36,6 +36,17 @@ def _load_inventory(path: Path) -> list[str]:
         return [row["patient_id"] for row in reader if row.get("patient_id")]
 
 
+def _metal_status_from_inventory(inventory_path: Path) -> dict[str, str]:
+    """Read optional metal-status annotations when present in the inventory."""
+    with inventory_path.open(newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    return {
+        row["patient_id"]: row.get("metal_status", "").strip().lower()
+        for row in rows
+        if row.get("patient_id") and row.get("metal_status", "").strip()
+    }
+
+
 def _eligibility_from_inventory(inventory_path: Path):
     """Eligibility: patient has CT, plan, and at least one dose file."""
     with inventory_path.open(newline="", encoding="utf-8") as f:
@@ -64,12 +75,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inventory", type=Path, default=None,
                         help="CSV with patient_id and file flags (from build_dataset_manifest)")
-    parser.add_argument("--pb-ids", type=Path, default=None,
-                        help="Optional text file of PB-comparison patient IDs (one per line)")
     parser.add_argument("--output-dir", type=Path,
                         default=Path("outputs/reproducibility"))
-    parser.add_argument("--refresh", action="store_true",
-                        help="Overwrite an existing expansion manifest")
+    parser.add_argument("--refresh-expansion", action="store_true",
+                        help="Overwrite the v2 expansion manifest if it already exists")
     args = parser.parse_args()
 
     out = args.output_dir
@@ -88,27 +97,26 @@ def main() -> int:
         print("No --inventory given; expansion cohort not generated.")
         return 0
 
-    exp_csv = out / "expansion_cohort_manifest_v1.csv"
-    exp_json = out / "expansion_cohort_summary.json"
-    if exp_csv.exists() and not args.refresh:
+    exp_csv = out / "expansion_cohort_manifest_v2.csv"
+    exp_json = out / "expansion_cohort_summary_v2.json"
+    if exp_csv.exists() and not args.refresh_expansion:
         print(f"Expansion manifest already exists: {exp_csv}")
-        print("Use --refresh to regenerate (previous file will be kept as .prev).")
+        print("Use --refresh-expansion to regenerate (previous v2 file will be kept as .prev).")
         return 0
 
-    if exp_csv.exists() and args.refresh:
+    if exp_csv.exists() and args.refresh_expansion:
         prev = exp_csv.with_suffix(".csv.prev")
         exp_csv.replace(prev)
         print(f"Previous expansion manifest moved to {prev}")
+    if exp_json.exists() and args.refresh_expansion:
+        prev_json = exp_json.with_suffix(".json.prev")
+        exp_json.replace(prev_json)
+        print(f"Previous expansion summary moved to {prev_json}")
 
     candidates = _load_inventory(args.inventory)
-    pb_ids = []
-    if args.pb_ids and args.pb_ids.is_file():
-        pb_ids = [ln.strip() for ln in args.pb_ids.read_text().splitlines() if ln.strip()]
-
     elig = _eligibility_from_inventory(args.inventory)
     selected, examined = select_expansion_cohort(
         candidates,
-        pb_comparison_ids=pb_ids,
         eligibility_fn=elig,
     )
     write_expansion_manifest(examined, exp_csv, exp_json)
