@@ -148,6 +148,51 @@ class DoseRADManager:
             for name, path in required.items()
         }
 
+    def ensure_selected_doses(
+        self,
+        patient_id: str,
+        dose_files: Iterable[str],
+        modality: str = "proton",
+    ) -> dict[str, Path]:
+        """Return exactly the requested dose files, downloading only cache misses.
+
+        Unlike :meth:`download_selected_doses`, this method does not enumerate
+        the repository's complete patient inventory. Each requested filename is
+        checked at its expected local cache path first; only absent files are
+        fetched from the corresponding Hugging Face repository path.
+        """
+        if modality not in ("proton", "photon"):
+            raise ValueError("modality must be proton or photon")
+
+        prefix = f"{modality}/training/{patient_id}/dose/"
+        results: dict[str, Path] = {}
+        seen: set[str] = set()
+
+        for filename in dose_files:
+            if not isinstance(filename, str) or not filename:
+                raise ValueError("Dose filenames must be non-empty strings.")
+            if filename in seen:
+                continue
+            if "/" in filename or "\\" in filename:
+                raise ValueError("Provide dose filenames, not paths.")
+            seen.add(filename)
+
+            repo_path = prefix + filename
+            local_path = self.cache_dir / repo_path
+            if local_path.is_file():
+                results[filename] = local_path
+                continue
+
+            downloaded_path = self.download_file(repo_path)
+            downloaded_path = Path(downloaded_path)
+            if not downloaded_path.is_file():
+                raise FileNotFoundError(
+                    f"Hugging Face download did not produce the requested file: {repo_path}"
+                )
+            results[filename] = downloaded_path
+
+        return results
+
     def download_selected_doses(
         self,
         patient_id: str,

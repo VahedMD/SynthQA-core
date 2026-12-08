@@ -10,7 +10,10 @@ def classify_spr_validity(spr_ref_r80: float) -> str:
     <0.5: outside validity; [0.5, 0.9]: intermediate; (0.9, 1.1):
     soft tissue; >=1.1: bone. Missing/non-finite values are unclassifiable.
     """
-    value = float(spr_ref_r80)
+    try:
+        value = float(spr_ref_r80)
+    except (TypeError, ValueError):
+        return "unclassifiable"
     if not np.isfinite(value) or value <= 0.0:
         return "unclassifiable"
     if value < 0.5:
@@ -65,3 +68,50 @@ def modified_voxel_intersection_to_depth(
     hit = mask[indices[included, 0], indices[included, 1], indices[included, 2]]
     count = int(np.count_nonzero(hit))
     return bool(count > 0), count
+
+
+def spr_at_depth(
+    path_mm: np.ndarray,
+    spr_ref: np.ndarray | None,
+    depth_mm: float,
+) -> float:
+    """Linearly interpolate reference SPR at a physical path depth.
+
+    Returns NaN when depth or either local bracketing SPR sample is unavailable.
+    """
+    path = np.asarray(path_mm, dtype=np.float64)
+    if spr_ref is None:
+        return float("nan")
+    spr = np.asarray(spr_ref, dtype=np.float64)
+    depth = float(depth_mm)
+    if path.ndim != 1 or spr.shape != path.shape or path.size < 2:
+        return float("nan")
+    if not np.isfinite(depth) or not np.all(np.isfinite(path)):
+        return float("nan")
+    if np.any(np.diff(path) <= 0.0) or depth < path[0] or depth > path[-1]:
+        return float("nan")
+
+    right = int(np.searchsorted(path, depth, side="left"))
+    if right < path.size and path[right] == depth:
+        value = float(spr[right])
+        return value if np.isfinite(value) else float("nan")
+    if right == 0 or right >= path.size:
+        return float("nan")
+    left = right - 1
+    if not (np.isfinite(spr[left]) and np.isfinite(spr[right])):
+        return float("nan")
+    fraction = (depth - path[left]) / (path[right] - path[left])
+    return float(spr[left] + fraction * (spr[right] - spr[left]))
+
+
+def validity_qualified_first_order_mm(raw_estimate_mm: float, spr_ref_r80: float) -> float:
+    """Return raw first-order estimate only when SPR_R80 >= 0.5.
+
+    The raw estimate is retained separately. This is a study-defined
+    validity qualification, not a clinical acceptance threshold.
+    """
+    raw = float(raw_estimate_mm)
+    spr = float(spr_ref_r80)
+    if not (np.isfinite(raw) and np.isfinite(spr) and spr >= 0.5):
+        return float("nan")
+    return raw

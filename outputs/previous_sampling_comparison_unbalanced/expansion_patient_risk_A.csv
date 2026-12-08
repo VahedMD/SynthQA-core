@@ -1,0 +1,2 @@
+patient_id,model,patient_status,status_reason,n_plan_beamlets,n_dose_files,n_matched_beamlets,n_map_voxels,elapsed_patient_ms,risk_map_file
+1THB143,A,ok,,1080,120,120,23074,108615.08630000753,outputs\risk_maps\model_A\1THB143_risk_map.npz

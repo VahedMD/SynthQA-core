@@ -51,6 +51,7 @@ def process_plan_rays_on_demand(
     cache: SPRCache | None = None,
     include_cumulative: bool = True,
     include_spr_samples: bool = True,
+    beamlet_keys: set[tuple[int, int, int]] | None = None,
 ) -> list[OnDemandRayWEPLResult]:
     """Calculate ray/beamlet WEPL directly from CT and sCT HU volumes.
 
@@ -67,6 +68,10 @@ def process_plan_rays_on_demand(
         If True, retain per-segment CT/sCT SPR arrays on each result. Set
         False for a compact storage mode (SPR is still computed for WEPL
         integration, then discarded).
+    beamlet_keys:
+        Optional set of ``(beam_idx, ray_idx, beamlet_idx)`` identifiers.
+        When supplied, only these beamlets receive energy-dependent SPR/WEPL
+        calculations; rays without selected beamlets are skipped.
     """
     ct = np.asarray(ct_hu)
     sct = np.asarray(sct_hu)
@@ -80,6 +85,14 @@ def process_plan_rays_on_demand(
         )
     if not np.issubdtype(ct.dtype, np.number) or not np.issubdtype(sct.dtype, np.number):
         raise TypeError("CT and sCT HU arrays must be numeric.")
+
+    requested_keys = None
+    if beamlet_keys is not None:
+        requested_keys = {
+            (int(b), int(r), int(l)) for b, r, l in beamlet_keys
+        }
+        if any(min(key) < 0 for key in requested_keys):
+            raise ValueError("beamlet_keys must contain non-negative indices.")
 
     shared_cache = cache if cache is not None else SPRCache()
     # Build material lookup once per patient/QA evaluation.
@@ -101,19 +114,28 @@ def process_plan_rays_on_demand(
                     f"Ray {(beam_idx, ray_idx)} does not intersect the image volume."
                 )
 
-            # HU sampling, material assignment and density quantization are
-            # energy-independent: perform them once per physical ray and image.
-            ct_samples = prepare_ray_material_samples(ct, segments, materials)
-            sct_samples = prepare_ray_material_samples(sct, segments, materials)
-            # Segment lengths are identical for all beamlets on this ray.
-            lengths = np.asarray(segments.lengths_mm, dtype=np.float64)
-
+            selected_beamlets = []
             for beamlet in ray.beamlets:
                 beamlet_idx = int(beamlet.beamlet_idx)
                 key = (beam_idx, ray_idx, beamlet_idx)
                 if key in seen:
                     raise ValueError(f"Duplicate beamlet identifier: {key}")
                 seen.add(key)
+                if requested_keys is None or key in requested_keys:
+                    selected_beamlets.append(beamlet)
+
+            if not selected_beamlets:
+                continue
+
+            # HU sampling, material assignment and density quantization are
+            # energy-independent: perform them once per selected physical ray.
+            ct_samples = prepare_ray_material_samples(ct, segments, materials)
+            sct_samples = prepare_ray_material_samples(sct, segments, materials)
+            # Segment lengths are identical for all beamlets on this ray.
+            lengths = np.asarray(segments.lengths_mm, dtype=np.float64)
+
+            for beamlet in selected_beamlets:
+                beamlet_idx = int(beamlet.beamlet_idx)
                 energy = float(beamlet.energy_mev)
 
                 ct_ray = calculate_spr_from_ray_samples(
@@ -172,6 +194,12 @@ def process_plan_rays_on_demand(
                     ct_spr=ct_spr,
                     sct_spr=sct_spr,
                 ))
+    if requested_keys is not None:
+        missing = requested_keys - seen
+        if missing:
+            raise ValueError(
+                f"Requested beamlet keys are absent from the plan: {sorted(missing)[:8]}"
+            )
     if not results:
-        raise ValueError("The plan contains no beamlets.")
+        raise ValueError("The plan contains no selected beamlets.")
     return results

@@ -5,8 +5,10 @@ For each patient the script:
 1. Loads CT and plan from the local cache (or Hugging Face via DoseRADManager).
 2. Applies Model A, Model B, or Model C.
 3. Runs the on-demand ray pathway.
-4. For every locally available dose file, computes first-order and finite
-   WEPL-mapping estimators plus SPR diagnostics.
+4. Uses the frozen balanced 120-beamlet selection by default (or all planned
+   beamlets when explicitly requested), resolving only those exact dose files
+   from the local cache or Hugging Face.
+5. Computes first-order and finite WEPL-mapping estimators plus SPR diagnostics.
 5. Writes one row per beamlet to the case-level CSV and optional profile NPZ.
 
 Patients with missing data are retained in the output with a status flag;
@@ -16,6 +18,7 @@ Example:
   PYTHONPATH=src python scripts/run_expansion_cohort.py \\
       --cache-dir data/cache/huggingface \\
       --model B \\
+      --sampling balanced120 \\
       --cohort-manifest outputs/reproducibility/expansion_cohort_manifest_v2.csv \\
       --output outputs/reproducibility/expansion_case_level_B.csv
 """
@@ -33,7 +36,9 @@ from synthqa_core.calibration.doserad_materials import load_doserad_materials
 from synthqa_core.cohorts.expansion import KNOWN_METAL
 from synthqa_core.cohorts.stratified import stratified_patient_ids
 from synthqa_core.io.image_loader import load_image
+from synthqa_core.io.huggingface_manager import DoseRADManager
 from synthqa_core.io.plan_parser import parse_doserad_plan
+from synthqa_core.risk.sampling import select_balanced_120
 from synthqa_core.risk.estimators import compute_estimators
 from synthqa_core.risk.wepl_dose_gradient import compute_risk_profile
 from synthqa_core.risk.validity import modified_voxel_intersection_to_depth
@@ -57,8 +62,13 @@ def main() -> int:
     parser.add_argument("--output", type=Path,
                         default=Path("outputs/reproducibility/expansion_case_level_B.csv"))
     parser.add_argument("--materials", type=Path, default=None)
+    parser.add_argument("--sampling", choices=["balanced120", "all"],
+                        default="balanced120",
+                        help="Use the frozen balanced 120-beamlet design (default), or all planned beamlets")
+    parser.add_argument("--offline", action="store_true",
+                        help="Do not download missing requested dose files")
     parser.add_argument("--max-beamlets", type=int, default=None,
-                        help="Limit beamlets per patient (for testing)")
+                        help="Optional smoke-test truncation; do not use for manuscript results")
     args = parser.parse_args()
 
     if not args.cohort_manifest.is_file():
@@ -106,7 +116,9 @@ def main() -> int:
 
     fields = [
         "patient_id", "anatomical_region", "metal_status", "stratum",
-        "model", "beam", "ray", "beamlet", "energy_mev",
+        "model", "sampling", "n_plan_beamlets", "n_selected_beamlets",
+        "n_dose_cached", "n_dose_downloaded",
+        "beam", "ray", "beamlet", "energy_mev",
         "status", "status_reason",
         "FirstOrder_mm", "FiniteMap_mm", "RemappedProfile_mm",
         "InverseVsProfile_mm", "Linearization_Error_mm",
@@ -125,6 +137,8 @@ def main() -> int:
     ]
 
     rows: list[dict] = []
+    patient_summaries: list[dict] = []
+    dose_manager: DoseRADManager | None = None
     for rec in cohort_records:
         pid = rec["patient_id"]
         pdir = _patient_dir(args.cache_dir, pid)
@@ -138,12 +152,20 @@ def main() -> int:
             "metal_status": rec["metal_status"],
             "stratum": rec["stratum"],
             "model": args.model,
+            "sampling": args.sampling,
         }
 
         if not ct_path.is_file() or not plan_path.is_file():
             rows.append({**base, "status": "incomplete",
                          "status_reason": "missing_ct_or_plan",
                          **{f: "" for f in fields if f not in base and f not in ("status", "status_reason")}})
+            patient_summaries.append({
+                "patient_id": pid, "model": args.model, "sampling": args.sampling,
+                "patient_status": "incomplete", "status_reason": "missing_ct_or_plan",
+                "n_plan_beamlets": 0, "n_selected_beamlets": 0,
+                "n_dose_cached": 0, "n_dose_downloaded": 0, "n_processed": 0,
+                "elapsed_patient_ms": 0.0,
+            })
             print(f"{pid}: missing CT or plan — retained as incomplete")
             continue
 
@@ -160,35 +182,73 @@ def main() -> int:
         model_b_modified_mask = (np.asarray(ct_hu) > 300) if args.model == "B" else None
         plan = parse_doserad_plan(plan_path)
         geometry = SiddonGeometry.from_metadata(ct_image)
+        plan_keys = {
+            (int(beam.beam_idx), int(ray.ray_idx), int(beamlet.beamlet_idx))
+            for beam, ray, beamlet in plan.iter_beamlets()
+        }
+        selected_keys = (
+            select_balanced_120(plan_keys) if args.sampling == "balanced120"
+            else set(plan_keys)
+        )
+        if args.max_beamlets is not None:
+            if args.max_beamlets < 1:
+                raise ValueError("--max-beamlets must be positive")
+            selected_keys = set(sorted(selected_keys)[:args.max_beamlets])
         cache = SPRCache()
         results = process_plan_rays_on_demand(
             plan, ct_hu, sct_hu, geometry, materials,
             cache=cache, include_cumulative=True, include_spr_samples=True,
+            beamlet_keys=selected_keys,
         )
+        # Match the established cohort-runner convention: Time_ms records
+        # the ray/WEPL calculation stage, while elapsed_patient_ms below
+        # records the complete patient workflow including dose resolution
+        # and dose-profile processing.
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
-
-        if not dose_dir.is_dir():
-            rows.append({**base, "status": "incomplete",
-                         "status_reason": "missing_dose_dir",
-                         "Time_ms": f"{elapsed_ms:.1f}",
-                         **{f: "" for f in fields if f not in base
-                            and f not in ("status", "status_reason", "Time_ms")}})
-            print(f"{pid}: no dose directory — retained as incomplete")
-            continue
-
         result_index = {(r.beam_idx, r.ray_idx, r.beamlet_idx): r for r in results}
-        dose_files = sorted(dose_dir.glob("Dose_B*_R*_L*.mha"))
-        if args.max_beamlets:
-            dose_files = dose_files[: args.max_beamlets]
+
+        # Resolve only the selected beamlet dose files. The directory contents
+        # never determine the sampling design: each exact requested filename
+        # is checked locally and only cache misses are downloaded.
+        dose_dir.mkdir(parents=True, exist_ok=True)
+        requested_filenames = {
+            key: f"Dose_B{key[0]}_R{key[1]}_L{key[2]}.mha"
+            for key in selected_keys
+        }
+        missing_filenames = [
+            name for name in requested_filenames.values()
+            if not (dose_dir / name).is_file()
+        ]
+        if missing_filenames and args.offline:
+            raise FileNotFoundError(
+                f"{pid}: {len(missing_filenames)} selected dose files are missing "
+                f"in offline mode; examples: {sorted(missing_filenames)[:10]}"
+            )
+        n_dose_downloaded = len(missing_filenames)
+        if missing_filenames:
+            if dose_manager is None:
+                dose_manager = DoseRADManager(cache_dir=args.cache_dir)
+            resolved = dose_manager.ensure_selected_doses(
+                patient_id=pid,
+                dose_files=requested_filenames.values(),
+                modality="proton",
+            )
+        else:
+            resolved = {
+                name: dose_dir / name for name in requested_filenames.values()
+            }
+        dose_paths = {
+            key: Path(resolved[name]) for key, name in requested_filenames.items()
+        }
+        unresolved = [str(path) for path in dose_paths.values() if not path.is_file()]
+        if unresolved:
+            raise FileNotFoundError(
+                f"{pid}: selected dose files remain unavailable: {unresolved[:8]}"
+            )
+        n_dose_cached = len(dose_paths) - n_dose_downloaded
 
         n_ok = 0
-        for df in dose_files:
-            # Parse indices from filename.
-            parts = df.stem.split("_")
-            try:
-                b, r, l = int(parts[1][1:]), int(parts[2][1:]), int(parts[3][1:])
-            except (IndexError, ValueError):
-                continue
+        for (b, r, l), df in sorted(dose_paths.items()):
             wr = result_index.get((b, r, l))
             if wr is None:
                 continue
@@ -216,6 +276,10 @@ def main() -> int:
                 model_b_exposure = "not_applicable"
             rows.append({
                 **base,
+                "n_plan_beamlets": len(plan_keys),
+                "n_selected_beamlets": len(selected_keys),
+                "n_dose_cached": n_dose_cached,
+                "n_dose_downloaded": n_dose_downloaded,
                 "beam": b, "ray": r, "beamlet": l,
                 "energy_mev": f"{wr.energy_mev:.2f}",
                 "status": "ok",
@@ -249,7 +313,18 @@ def main() -> int:
                 "r80_status": est.r80_status,
             })
             n_ok += 1
-        print(f"{pid}: {n_ok} beamlets processed ({elapsed_ms:.0f} ms)")
+        patient_summaries.append({
+            "patient_id": pid, "model": args.model, "sampling": args.sampling,
+            "patient_status": "ok" if n_ok == len(selected_keys) else "partial",
+            "status_reason": "" if n_ok == len(selected_keys) else "selected_beamlet_processing_mismatch",
+            "n_plan_beamlets": len(plan_keys), "n_selected_beamlets": len(selected_keys),
+            "n_dose_cached": n_dose_cached, "n_dose_downloaded": n_dose_downloaded,
+            "n_processed": n_ok, "elapsed_patient_ms": (time.perf_counter() - t0) * 1000.0,
+        })
+        print(
+            f"{pid}: {n_ok}/{len(selected_keys)} selected beamlets processed "
+            f"({n_dose_cached} cached, {n_dose_downloaded} downloaded)"
+        )
 
     with args.output.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
@@ -259,8 +334,16 @@ def main() -> int:
     n_patients = len({r["patient_id"] for r in rows})
     n_ok_rows = sum(1 for r in rows if r.get("status") == "ok")
     print()
+    patient_output = args.output.with_name(args.output.stem + "_patient_summary.csv")
+    if patient_summaries:
+        with patient_output.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=list(patient_summaries[0]))
+            writer.writeheader()
+            writer.writerows(patient_summaries)
+
     print(f"Wrote {len(rows)} rows ({n_ok_rows} ok) for {n_patients} patients")
     print(f"  {args.output}")
+    print(f"  {patient_output}")
     return 0
 
 

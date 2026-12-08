@@ -1,0 +1,16 @@
+region,validity_category,n_rays,percent_of_selected_rays,n_patients
+combined,low_spr_outside_validity,231,6.416666666666667,23
+combined,intermediate,144,4.0,27
+combined,soft_tissue,1293,35.916666666666664,30
+combined,bone,195,5.416666666666667,28
+combined,unclassifiable,1737,48.25,30
+thorax,low_spr_outside_validity,209,12.44047619047619,14
+thorax,intermediate,81,4.821428571428571,14
+thorax,soft_tissue,534,31.785714285714285,14
+thorax,bone,140,8.333333333333334,14
+thorax,unclassifiable,716,42.61904761904762,14
+abdomen,low_spr_outside_validity,22,1.1458333333333333,9
+abdomen,intermediate,63,3.28125,13
+abdomen,soft_tissue,759,39.53125,16
+abdomen,bone,55,2.8645833333333335,14
+abdomen,unclassifiable,1021,53.177083333333336,16

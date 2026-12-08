@@ -1,2 +1,2 @@
-patient_id,model,patient_status,status_reason,n_plan_beamlets,n_dose_files,n_matched_beamlets,n_map_voxels,elapsed_patient_ms,risk_map_file
-1THB143,A,ok,,1080,1080,1080,191810,1316254.1645000456,outputs\risk_maps_1080\model_A\1THB143_risk_map.npz
+patient_id,model,patient_status,status_reason,n_plan_beamlets,n_selected_beamlets,n_dose_files,n_dose_cached,n_dose_downloaded,n_matched_beamlets,n_map_voxels,elapsed_patient_ms,risk_map_file
+1THB143,A,ok,,1080,1080,1080,1080,0,1080,191810,1159891.1995999953,outputs\risk_maps_1080\model_A\1THB143_risk_map.npz

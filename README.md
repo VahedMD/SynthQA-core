@@ -77,18 +77,21 @@ PYTHONPATH=src python scripts/run_expansion_cohort.py \
   --cache-dir data/cache/huggingface \
   --cohort-manifest outputs/reproducibility/expansion_cohort_manifest_v2.csv \
   --model A \
+  --sampling balanced120 \
   --output outputs/reproducibility/expansion_case_level_A.csv
 
 PYTHONPATH=src python scripts/run_expansion_cohort.py \
   --cache-dir data/cache/huggingface \
   --cohort-manifest outputs/reproducibility/expansion_cohort_manifest_v2.csv \
   --model B \
+  --sampling balanced120 \
   --output outputs/reproducibility/expansion_case_level_B.csv
 
 PYTHONPATH=src python scripts/run_expansion_cohort.py \
   --cache-dir data/cache/huggingface \
   --cohort-manifest outputs/reproducibility/expansion_cohort_manifest_v2.csv \
   --model C \
+  --sampling balanced120 \
   --output outputs/reproducibility/expansion_case_level_C.csv
 ```
 
@@ -112,3 +115,15 @@ MIT License. See `LICENSE`.
 ## Risk engine: Stage 1
 
 See [`docs/RISK_ENGINE_STAGE1.md`](docs/RISK_ENGINE_STAGE1.md) for the sampled-beamlet risk profile and sparse CT-grid map workflow. Run `python scripts/run_expansion_risk.py --model A|B|C` after generating the v2 expansion cohort manifest. The resulting maps are unweighted sampled-beamlet risk localization maps, not complete treatment-plan dose maps or calibrated absolute dose-error predictions.
+\n\nSee [`docs/RISK_SAMPLING_COMPARISON.md`](docs/RISK_SAMPLING_COMPARISON.md) for the balanced 120-beamlet sampling comparison and SPR-at-R80 validity outputs.\n
+## Expansion-arm manuscript figures and tables
+
+The case-level estimator runner now uses the same balanced 120-beamlet design
+as the risk-map workflow and downloads only the selected dose files missing
+from the local cache. See
+[`docs/EXPANSION_MANUSCRIPT_ANALYSIS.md`](docs/EXPANSION_MANUSCRIPT_ANALYSIS.md)
+for the three-model commands and the manuscript figure/table generator.
+
+## Pencil-beam comparison and dose-profile reconstruction
+
+See [`docs/PENCILBEAM_DOSE_RECONSTRUCTION.md`](docs/PENCILBEAM_DOSE_RECONSTRUCTION.md) for the optional pyRadPlan HongPB benchmark and the WEPL-remapped dose-profile comparison. This is a 1-D beamlet-level method benchmark, not a fluence/MU-weighted clinical plan dose calculation.

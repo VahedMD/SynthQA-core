@@ -27,8 +27,13 @@ from synthqa_core.calibration.doserad_materials import load_doserad_materials
 from synthqa_core.cohorts.expansion import KNOWN_METAL
 from synthqa_core.cohorts.stratified import stratified_patient_ids
 from synthqa_core.io.image_loader import load_image
+from synthqa_core.io.huggingface_manager import DoseRADManager
 from synthqa_core.io.plan_parser import parse_doserad_plan
 from synthqa_core.risk.spatial_map import aggregate_segment_risks
+from synthqa_core.risk.sampling import select_balanced_120
+from synthqa_core.risk.validity import (
+    classify_spr_validity, spr_at_depth, validity_qualified_first_order_mm,
+)
 from synthqa_core.risk.wepl_dose_gradient import (
     actual_range_shift_mm,
     compute_risk_profile,
@@ -48,7 +53,9 @@ CSV_FIELDS = [
     "max_abs_delta_wepl_mm", "max_abs_dose_gradient", "risk_max",
     "risk_argmax_path_mm", "delta_wepl_at_risk_max_mm",
     "dose_gradient_at_risk_max", "r80_ref_mm", "r80_status",
-    "delta_r_pred_mm", "delta_r_finite_map_mm", "elapsed_patient_ms",
+    "delta_r_pred_mm", "SPR_ref_R80", "first_order_validity_category",
+    "delta_r_first_order_raw_mm", "delta_r_first_order_valid_mm",
+    "delta_r_finite_map_mm", "elapsed_patient_ms",
 ]
 
 
@@ -124,6 +131,14 @@ def main() -> int:
     parser.add_argument("--materials", type=Path, default=None)
     parser.add_argument("--smooth-sigma-mm", type=float, default=None,
                         help="Optional dose-profile smoothing before differentiation")
+    parser.add_argument("--patient-id", type=str, default=None,
+                        help="Process only this patient from the validated expansion manifest")
+    parser.add_argument("--sampling", choices=["all", "balanced120"], default="all",
+                        help="Planned beamlets to map; only these exact dose files are used (default: all planned)")
+    parser.add_argument("--require-complete-inventory", action="store_true",
+                        help="Deprecated compatibility flag; requested beamlets are now always ensured locally or downloaded")
+    parser.add_argument("--offline", action="store_true",
+                        help="Do not download missing requested dose files; fail with their filenames instead")
     parser.add_argument("--max-patients", type=int, default=None,
                         help="Optional smoke-test limit; omit for all 30 patients")
     args = parser.parse_args()
@@ -147,6 +162,14 @@ def main() -> int:
     except (ValueError, KeyError) as exc:
         print(f"ERROR: invalid expansion manifest: {exc}", file=sys.stderr)
         return 1
+    if args.patient_id is not None:
+        patients = [p for p in patients if p["patient_id"] == args.patient_id]
+        if not patients:
+            print(
+                f"ERROR: patient {args.patient_id} is not selected in the expansion manifest",
+                file=sys.stderr,
+            )
+            return 1
     if args.max_patients is not None:
         if args.max_patients < 1:
             parser.error("--max-patients must be positive")
@@ -157,6 +180,7 @@ def main() -> int:
     model_dir.mkdir(parents=True, exist_ok=True)
     ray_rows: list[dict] = []
     patient_rows: list[dict] = []
+    dose_manager: DoseRADManager | None = None
 
     for rec in patients:
         patient_id = rec["patient_id"]
@@ -166,16 +190,13 @@ def main() -> int:
         dose_dir = patient_dir / "dose"
         t0 = time.perf_counter()
 
-        if not ct_path.is_file() or not plan_path.is_file() or not dose_dir.is_dir():
-            reason = (
-                "missing_ct" if not ct_path.is_file()
-                else "missing_plan" if not plan_path.is_file()
-                else "missing_dose_dir"
-            )
+        if not ct_path.is_file() or not plan_path.is_file():
+            reason = "missing_ct" if not ct_path.is_file() else "missing_plan"
             patient_rows.append({
                 "patient_id": patient_id, "model": args.model,
                 "patient_status": "incomplete", "status_reason": reason,
-                "n_plan_beamlets": 0, "n_dose_files": 0,
+                "n_plan_beamlets": 0, "n_selected_beamlets": 0,
+                "n_dose_files": 0, "n_dose_cached": 0, "n_dose_downloaded": 0,
                 "n_matched_beamlets": 0, "n_map_voxels": 0,
                 "elapsed_patient_ms": (time.perf_counter() - t0) * 1000.0,
             })
@@ -186,16 +207,72 @@ def main() -> int:
         sct_hu = _apply_model(ct_hu, args.model)
         plan = parse_doserad_plan(plan_path)
         geometry = SiddonGeometry.from_metadata(ct_image)
+        plan_keys = {
+            (int(beam.beam_idx), int(ray.ray_idx), int(beamlet.beamlet_idx))
+            for beam, ray, beamlet in plan.iter_beamlets()
+        }
+        selected_keys = (
+            select_balanced_120(plan_keys) if args.sampling == "balanced120"
+            else None
+        )
         cache = SPRCache()
         ray_results = process_plan_rays_on_demand(
             plan, ct_hu, sct_hu, geometry, materials,
             cache=cache, include_cumulative=True, include_spr_samples=True,
+            beamlet_keys=selected_keys,
         )
         result_index = {
             (r.beam_idx, r.ray_idx, r.beamlet_idx): r for r in ray_results
         }
 
-        dose_paths = sorted(dose_dir.glob("Dose_B*_R*_L*.mha"))
+        # Resolve only the beamlets required by this run. Never infer the
+        # requested inventory from whatever happens to be present in dose_dir.
+        requested_keys = set(plan_keys) if selected_keys is None else set(selected_keys)
+        requested_filenames = {
+            key: f"Dose_B{key[0]}_R{key[1]}_L{key[2]}.mha"
+            for key in requested_keys
+        }
+        dose_dir.mkdir(parents=True, exist_ok=True)
+        missing_filenames = [
+            filename for filename in requested_filenames.values()
+            if not (dose_dir / filename).is_file()
+        ]
+
+        if missing_filenames and args.offline:
+            preview = sorted(missing_filenames)[:10]
+            raise FileNotFoundError(
+                f"{patient_id}: {len(missing_filenames)} required dose files are "
+                f"missing in offline mode; examples: {preview}"
+            )
+
+        n_dose_downloaded = len(missing_filenames)
+        if missing_filenames:
+            if dose_manager is None:
+                dose_manager = DoseRADManager(cache_dir=args.cache_dir)
+            # Pass only the exact required filenames. The manager rechecks each
+            # local path and fetches only files that are still absent.
+            resolved_by_name = dose_manager.ensure_selected_doses(
+                patient_id=patient_id,
+                dose_files=requested_filenames.values(),
+                modality="proton",
+            )
+        else:
+            resolved_by_name = {
+                filename: dose_dir / filename
+                for filename in requested_filenames.values()
+            }
+
+        dose_paths = [
+            Path(resolved_by_name[requested_filenames[key]])
+            for key in sorted(requested_keys)
+        ]
+        unresolved = [path.name for path in dose_paths if not path.is_file()]
+        if unresolved:
+            raise FileNotFoundError(
+                f"{patient_id}: {len(unresolved)} requested dose files remain "
+                f"unavailable after cache resolution: {unresolved[:10]}"
+            )
+
         contributions: list[tuple[np.ndarray, np.ndarray]] = []
         matched = 0
         patient_ray_rows: list[dict] = []
@@ -238,6 +315,9 @@ def main() -> int:
                 profile.path_mm, profile.dose
             )
             dr_pred = predicted_range_shift_mm(profile, spr_ref=result.ct_spr)
+            spr_r80 = spr_at_depth(profile.path_mm, result.ct_spr, r80)
+            validity_category = classify_spr_validity(spr_r80)
+            dr_pred_valid = validity_qualified_first_order_mm(dr_pred, spr_r80)
             dr_finite = actual_range_shift_mm(profile)
             row = {
                 "patient_id": patient_id,
@@ -259,6 +339,10 @@ def main() -> int:
                 "r80_ref_mm": r80,
                 "r80_status": r80_status,
                 "delta_r_pred_mm": dr_pred,
+                "SPR_ref_R80": spr_r80,
+                "first_order_validity_category": validity_category,
+                "delta_r_first_order_raw_mm": dr_pred,
+                "delta_r_first_order_valid_mm": dr_pred_valid,
                 "delta_r_finite_map_mm": dr_finite,
                 "elapsed_patient_ms": "",
             }
@@ -282,8 +366,11 @@ def main() -> int:
             "model": args.model,
             "patient_status": "ok",
             "status_reason": "",
-            "n_plan_beamlets": len(ray_results),
+            "n_plan_beamlets": len(plan_keys),
+            "n_selected_beamlets": len(ray_results),
             "n_dose_files": len(dose_paths),
+            "n_dose_cached": len(dose_paths) - n_dose_downloaded,
+            "n_dose_downloaded": n_dose_downloaded,
             "n_matched_beamlets": matched,
             "n_map_voxels": sparse_map.n_voxels,
             "elapsed_patient_ms": elapsed_ms,
@@ -304,7 +391,8 @@ def main() -> int:
     patient_csv = args.output_dir / f"expansion_patient_risk_{args.model}.csv"
     patient_fields = [
         "patient_id", "model", "patient_status", "status_reason",
-        "n_plan_beamlets", "n_dose_files", "n_matched_beamlets",
+        "n_plan_beamlets", "n_selected_beamlets", "n_dose_files",
+        "n_dose_cached", "n_dose_downloaded", "n_matched_beamlets",
         "n_map_voxels", "elapsed_patient_ms", "risk_map_file",
     ]
     with patient_csv.open("w", newline="", encoding="utf-8") as f:
@@ -314,6 +402,23 @@ def main() -> int:
 
     metadata = {
         "model": args.model,
+        "sampling": args.sampling,
+        "require_complete_inventory": True,
+        "dose_resolution": {
+            "policy": "for each requested plan beamlet, use exact local cache file if present; otherwise download that exact file from Hugging Face",
+            "offline": args.offline,
+            "inventory_discovery": "not used; local dose directory contents do not determine beamlet selection",
+        },
+        "sampling_design": (
+            {
+                "beams": [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33],
+                "rays_per_beam": [0, 3, 7, 11, 14],
+                "beamlets_per_ray": [0, 1],
+                "n_beamlets": 120,
+            }
+            if args.sampling == "balanced120"
+            else {"selection": "all available planned beamlets"}
+        ),
         "cohort_manifest": str(args.cohort_manifest),
         "selected_patient_count": len(patients),
         "metric": "abs(cumulative_delta_wepl_mm) * abs(dose_gradient_per_mm)",
@@ -331,7 +436,11 @@ def main() -> int:
         "dose_smoothing_sigma_mm": args.smooth_sigma_mm,
         "unmapped_voxels": "not stored in sparse maps; dense expansion fills them with NaN",
         "range_shift_definitions": {
-            "delta_r_pred_mm": "first-order: -ΔWEPL(R80_ref) / SPR_ref(R80_ref); NaN if R80 or valid positive SPR unavailable",
+            "delta_r_pred_mm": "backward-compatible alias for raw first-order estimate",
+            "delta_r_first_order_raw_mm": "raw first-order: -ΔWEPL(R80_ref) / SPR_ref(R80_ref)",
+            "delta_r_first_order_valid_mm": "raw first-order estimate only when SPR_ref_R80 >= 0.5; otherwise NaN",
+            "SPR_ref_R80": "linearly interpolated reference-CT SPR at distal R80",
+            "first_order_validity_category": "study-defined SPR regime at R80",
             "delta_r_finite_map_mm": "analytical remapping: R80(D_ref(z + ΔWEPL(z))) - R80(D_ref); not an independent Monte Carlo recalculation",
         },
     }
@@ -340,6 +449,7 @@ def main() -> int:
     )
 
     print()
+    print(f"Sampling: {args.sampling}")
     print(f"Ray-level risk: {ray_csv} ({len(ray_rows)} records)")
     print(f"Patient summary: {patient_csv}")
     print(f"Sparse maps: {model_dir}")

@@ -1,0 +1,72 @@
+{
+  "cohort_n": 30,
+  "patients": [
+    "1ABB036",
+    "1ABB041",
+    "1ABB042",
+    "1ABB061",
+    "1ABB067",
+    "1ABB083",
+    "1ABB102",
+    "1ABB109",
+    "1ABB118",
+    "1ABB128",
+    "1ABB143",
+    "1ABB147",
+    "1ABB149",
+    "1ABB161",
+    "1ABB164",
+    "1ABB169",
+    "1THB031",
+    "1THB043",
+    "1THB048",
+    "1THB063",
+    "1THB067",
+    "1THB076",
+    "1THB095",
+    "1THB121",
+    "1THB122",
+    "1THB143",
+    "1THB191",
+    "1THB202",
+    "1THB214",
+    "1THB226"
+  ],
+  "sampling": {
+    "beams": [
+      0,
+      3,
+      6,
+      9,
+      12,
+      15,
+      18,
+      21,
+      24,
+      27,
+      30,
+      33
+    ],
+    "rays": [
+      0,
+      3,
+      7,
+      11,
+      14
+    ],
+    "beamlets": [
+      0,
+      1
+    ],
+    "beamlets_per_patient": 120
+  },
+  "analysis_principles": [
+    "beamlet records are nested within patients; patient-level summaries accompany pooled ray metrics",
+    "all SPR validity categories and unclassifiable observations are retained in validity tables",
+    "primary first-order versus finite-map comparison requires SPR_ref_R80 >= 0.5 and both estimates",
+    "finite mapping is analytical remapping, not independent perturbed-sCT Monte Carlo dose recalculation",
+    "risk maps are sparse sampled-beamlet localization maps without fluence or MU weighting",
+    "risk score is not calibrated as absolute dose error and is not assigned clinical risk tiers",
+    "the expansion arm characterizes the surrogate under synthetic perturbations; it is not patient-specific clinical model validation"
+  ]
+}

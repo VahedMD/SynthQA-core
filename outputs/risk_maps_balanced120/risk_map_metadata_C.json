@@ -1,0 +1,59 @@
+{
+  "model": "C",
+  "sampling": "balanced120",
+  "require_complete_inventory": true,
+  "dose_resolution": {
+    "policy": "for each requested plan beamlet, use exact local cache file if present; otherwise download that exact file from Hugging Face",
+    "offline": false,
+    "inventory_discovery": "not used; local dose directory contents do not determine beamlet selection"
+  },
+  "sampling_design": {
+    "beams": [
+      0,
+      3,
+      6,
+      9,
+      12,
+      15,
+      18,
+      21,
+      24,
+      27,
+      30,
+      33
+    ],
+    "rays_per_beam": [
+      0,
+      3,
+      7,
+      11,
+      14
+    ],
+    "beamlets_per_ray": [
+      0,
+      1
+    ],
+    "n_beamlets": 120
+  },
+  "cohort_manifest": "outputs\\reproducibility\\expansion_cohort_manifest_v2.csv",
+  "selected_patient_count": 30,
+  "metric": "abs(cumulative_delta_wepl_mm) * abs(dose_gradient_per_mm)",
+  "spatial_mapping": "each Siddon segment contribution assigned to its CT voxel index",
+  "aggregation": {
+    "risk_max": "maximum finite sampled-beamlet segment risk in the voxel",
+    "risk_mean": "arithmetic mean of finite sampled-beamlet segment risks in the voxel",
+    "n_contributors": "number of finite Siddon segment contributions in the voxel"
+  },
+  "fluence_or_mu_weighting": false,
+  "interpretation": "sampled-beamlet risk localization map; not a full treatment-plan dose/risk map and not a calibrated absolute dose-error prediction",
+  "dose_smoothing_sigma_mm": null,
+  "unmapped_voxels": "not stored in sparse maps; dense expansion fills them with NaN",
+  "range_shift_definitions": {
+    "delta_r_pred_mm": "backward-compatible alias for raw first-order estimate",
+    "delta_r_first_order_raw_mm": "raw first-order: -\u0394WEPL(R80_ref) / SPR_ref(R80_ref)",
+    "delta_r_first_order_valid_mm": "raw first-order estimate only when SPR_ref_R80 >= 0.5; otherwise NaN",
+    "SPR_ref_R80": "linearly interpolated reference-CT SPR at distal R80",
+    "first_order_validity_category": "study-defined SPR regime at R80",
+    "delta_r_finite_map_mm": "analytical remapping: R80(D_ref(z + \u0394WEPL(z))) - R80(D_ref); not an independent Monte Carlo recalculation"
+  }
+}

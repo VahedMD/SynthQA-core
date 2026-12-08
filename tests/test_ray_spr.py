@@ -106,6 +106,48 @@ def test_on_demand_plan_ct_self_comparison_is_zero(materials, geometry):
     assert cache.stats.hits > 0
 
 
+def test_on_demand_plan_processes_only_requested_beamlets(materials, geometry):
+    beamlets = [
+        SimpleNamespace(beamlet_idx=0, energy_mev=100.0),
+        SimpleNamespace(beamlet_idx=1, energy_mev=120.0),
+    ]
+    ray = SimpleNamespace(
+        ray_idx=0,
+        ray_source=(-2.0, 0.0, 0.0),
+        ray_target=(8.0, 0.0, 0.0),
+        beamlets=beamlets,
+    )
+    plan = SimpleNamespace(
+        beams=[SimpleNamespace(beam_idx=0, gantry_angle=0.0, rays=[ray])]
+    )
+    hu = np.zeros(geometry.shape_zyx, dtype=np.float32)
+    results = process_plan_rays_on_demand(
+        plan, hu, hu.copy(), geometry, materials,
+        beamlet_keys={(0, 0, 1)},
+    )
+    assert len(results) == 1
+    assert (results[0].beam_idx, results[0].ray_idx, results[0].beamlet_idx) == (0, 0, 1)
+
+
+def test_on_demand_plan_rejects_missing_requested_beamlet(materials, geometry):
+    beamlets = [SimpleNamespace(beamlet_idx=0, energy_mev=100.0)]
+    ray = SimpleNamespace(
+        ray_idx=0,
+        ray_source=(-2.0, 0.0, 0.0),
+        ray_target=(8.0, 0.0, 0.0),
+        beamlets=beamlets,
+    )
+    plan = SimpleNamespace(
+        beams=[SimpleNamespace(beam_idx=0, gantry_angle=0.0, rays=[ray])]
+    )
+    hu = np.zeros(geometry.shape_zyx, dtype=np.float32)
+    with pytest.raises(ValueError, match="absent from the plan"):
+        process_plan_rays_on_demand(
+            plan, hu, hu.copy(), geometry, materials,
+            beamlet_keys={(0, 0, 1)},
+        )
+
+
 def test_compact_mode_omits_optional_arrays(materials, geometry):
     beamlets = [
         SimpleNamespace(beamlet_idx=0, energy_mev=100.0),

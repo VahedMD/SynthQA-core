@@ -1,0 +1,4 @@
+region,n_patients,n_non_metal_patients,n_beams,beam_indices,rays_per_beam,ray_indices,beamlets_per_ray,beamlet_indices,beamlets_per_patient,total_beamlet_records_per_model
+combined,30,30,12,"0,3,6,9,12,15,18,21,24,27,30,33",5,"0,3,7,11,14",2,"0,1",120,3600
+thorax,14,14,12,"0,3,6,9,12,15,18,21,24,27,30,33",5,"0,3,7,11,14",2,"0,1",120,1680
+abdomen,16,16,12,"0,3,6,9,12,15,18,21,24,27,30,33",5,"0,3,7,11,14",2,"0,1",120,1920

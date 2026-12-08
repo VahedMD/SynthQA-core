@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "reference_energy_mev": 150.0,
+  "reference_particle": "proton",
+  "reference_material": "G4_WATER",
+  "water_dedx_mev_per_mm": 0.0,
+  "geant4_version": "11.0.3",
+  "physics_configuration": "QGSP_BIC_EMV",
+  "entries": [
+    {
+      "material_id": 0,
+      "material_name": "example",
+      "density_g_cm3": 1.0,
+      "dedx_mev_per_mm": 0.0,
+      "spr": 1.0
+    }
+  ]
+}

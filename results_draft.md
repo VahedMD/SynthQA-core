@@ -1,3 +1,5 @@
+> **Historical draft:** This document summarizes the completed 12-patient stratified cohort only. It is not the 30-patient expansion-arm analysis and must not be used as the current expansion results.
+
 # Results draft — stratified cohort
 
 ## Cohort

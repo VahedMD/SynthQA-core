@@ -1,0 +1,10 @@
+region,r80_status,n_rays,percent_of_selected_rays,n_patients
+combined,distal_not_captured,1731,48.083333333333336,30
+combined,non_positive_peak,6,0.16666666666666666,2
+combined,ok,1863,51.75,30
+thorax,distal_not_captured,712,42.38095238095238,14
+thorax,non_positive_peak,4,0.23809523809523808,1
+thorax,ok,964,57.38095238095238,14
+abdomen,distal_not_captured,1019,53.072916666666664,16
+abdomen,non_positive_peak,2,0.10416666666666667,1
+abdomen,ok,899,46.822916666666664,16

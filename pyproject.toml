@@ -15,11 +15,13 @@ authors = [
 dependencies = [
     "numpy>=1.24",
     "SimpleITK>=2.3",
+    "huggingface_hub>=0.20",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]
-figures = ["matplotlib>=3.7"]
+figures = ["matplotlib>=3.7", "pandas>=2.0"]
+pencilbeam = ["pyRadPlan==0.3.5"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

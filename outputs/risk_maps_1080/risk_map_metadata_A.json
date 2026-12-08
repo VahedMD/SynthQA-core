@@ -1,5 +1,15 @@
 {
   "model": "A",
+  "sampling": "all",
+  "require_complete_inventory": true,
+  "dose_resolution": {
+    "policy": "for each requested plan beamlet, use exact local cache file if present; otherwise download that exact file from Hugging Face",
+    "offline": false,
+    "inventory_discovery": "not used; local dose directory contents do not determine beamlet selection"
+  },
+  "sampling_design": {
+    "selection": "all available planned beamlets"
+  },
   "cohort_manifest": "outputs\\reproducibility\\expansion_cohort_manifest_v2.csv",
   "selected_patient_count": 1,
   "metric": "abs(cumulative_delta_wepl_mm) * abs(dose_gradient_per_mm)",
@@ -14,7 +24,11 @@
   "dose_smoothing_sigma_mm": null,
   "unmapped_voxels": "not stored in sparse maps; dense expansion fills them with NaN",
   "range_shift_definitions": {
-    "delta_r_pred_mm": "first-order: -\u0394WEPL(R80_ref) / SPR_ref(R80_ref); NaN if R80 or valid positive SPR unavailable",
+    "delta_r_pred_mm": "backward-compatible alias for raw first-order estimate",
+    "delta_r_first_order_raw_mm": "raw first-order: -\u0394WEPL(R80_ref) / SPR_ref(R80_ref)",
+    "delta_r_first_order_valid_mm": "raw first-order estimate only when SPR_ref_R80 >= 0.5; otherwise NaN",
+    "SPR_ref_R80": "linearly interpolated reference-CT SPR at distal R80",
+    "first_order_validity_category": "study-defined SPR regime at R80",
     "delta_r_finite_map_mm": "analytical remapping: R80(D_ref(z + \u0394WEPL(z))) - R80(D_ref); not an independent Monte Carlo recalculation"
   }
 }
